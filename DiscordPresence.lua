@@ -1,37 +1,39 @@
--- DiscordPresence.lua (REFramework autorun)
--- Decides what Discord shows and writes it to reframework/data/DiscordPresence/presence.json;
--- reframework/plugins/DiscordPresence.dll sends it to Discord. Read-only: nothing in the game is changed
--- (the GuiManager hooks below only note which enemies get an HP bar and the text of place-name banners).
--- Game calls: CharacterManager / PawnManager / BattleManager / MainFlowManager (as PartyBox uses them),
--- TimeManager (as NickCore uses it), via.gui.GUISystem for the game's text language.
--- Settings: reframework/data/DiscordPresence/config.json (created on first run, kept on mod reinstall).
+-- REFramework autorun script. The native plugin forwards presence.json to Discord.
 
 local CONFIG_FILE = "DiscordPresence/config.json"
 local OUT_FILE = "DiscordPresence/presence.json"
 local STATE_FILE = "DiscordPresence/state.json" -- last place name, so it survives a restart
 local INTERVAL = 2.0 -- seconds between writes
-local CONFIG_VERSION = 8
-local GAME_TITLE = "Dragon's Dogma 2" -- image hover text when nothing else can be filled in
--- Art asset uploaded to the Discord application (Developer Portal -> Rich Presence -> Art Assets)
+local CONFIG_VERSION = 11
+local GAME_TITLE = "Dragon's Dogma 2"
 local COVER_ASSET = "dd2_cover"
 local OLD_STEAM_COVER = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/2054970/header.jpg"
+local COVER_MODES = { "Regional", "Static" }
+local DEFAULT_COVERS = {
+    { label = "Dark arisen", asset = "dd2_dark_arisen" },
+    { label = "Default", asset = COVER_ASSET },
+    { label = "Burn the sky", asset = "dd2_burn_the_sky" },
+    { label = "DD2 Key Art", asset = "dd2_key_art" },
+}
+local DEFAULT_REGION_IMAGES = {
+    vermund = "region_vermund",
+    battahl = "region_battahl",
+    agamen = "region_agamen_volcanic_island",
+    norgan = "region_norgan",
+}
 
--- Texts per game language. A language missing here (or a key missing in it) falls back to "en".
--- Placeholders: see README.md or the "Discord Presence" node in the REFramework menu.
--- A list rotates over time; a line whose placeholder is unknown right now is skipped (e.g. "Quest: {quest}"
--- while no quest is selected). "*_fallback" keys are used when nothing in the main key could be filled in.
--- The second line is state_format: {place} is the last place-name banner, {activity} the first of
--- dead / down / climbing / combat / status / carry-grapple-glide that applies, else the "state" rotation.
 local DEFAULT_TEXTS = {
     en = {
         details = "{name} · {job} · Lv. {level}",
         details_fallback = "{job} · Lv. {level}",
-        state_format = "{place} · {activity}",
+        state_format = "{activity}",
         state_format_fallback = "{activity}",
-        state = { "Pawn: {pawn_name}", "Quest: {quest}", "On the Arisen's path" },
+        state = { "Quest: {quest}", "{place}", "Day {day}", "Pawn: {pawn_name}" },
+        state_filler = { "On the Arisen's path" },
         state_night = { "Braving the night" },
         activity_combat = "Fighting: {enemy}",
         activity_combat_fallback = "In combat!",
+        combat_rotation = { "{condition}" },
         activity_climb = "Climbing: {climb_target}",
         activity_climb_fallback = "Climbing",
         activity_dead = "Fallen",
@@ -43,12 +45,14 @@ local DEFAULT_TEXTS = {
             burning = "Burning", poisoned = "Poisoned", frostbitten = "Frostbitten", frozen = "Frozen",
             petrified = "Petrified", asleep = "Asleep", unconscious = "Unconscious", silenced = "Silenced",
             shocked = "Shocked", tarred = "Tarred", blinded = "Blinded", bewitched = "Bewitched",
-            possessed = "Possessed", soaked = "Soaked",
+            possessed = "Possessed", soaked = "Drenched",
         },
         weather = { clear = "Clear", partly_cloudy = "Partly cloudy", cloudy = "Cloudy", drizzle = "Drizzle", downpour = "Downpour" },
         state_menu = "In the main menu",
-        large_text = "Pawn {pawn_name}: {pawn_job}, Lv. {pawn_level}",
+        regions = { vermund = "Vermund", battahl = "Battahl", agamen = "Agamen Volcanic Island", norgan = "Norgan" },
+        large_text = "{party_pawns}",
         large_text_fallback = GAME_TITLE,
+        pawn_entry = "{pawn_name} ({pawn_job})", -- one pawn in {party_pawns}, joined with " · "
         small_text = "{place} · {time} · {weather}",
         small_text_fallback = "{time} · {weather}",
         buttons = { { label = "View on Steam", url = "https://store.steampowered.com/app/2054970/" } },
@@ -56,12 +60,14 @@ local DEFAULT_TEXTS = {
     ru = {
         details = "{name} · {job} · Ур. {level}",
         details_fallback = "{job} · Ур. {level}",
-        state_format = "{place} · {activity}",
+        state_format = "{activity}",
         state_format_fallback = "{activity}",
-        state = { "Пешка: {pawn_name}", "Квест: {quest}", "Арисен в пути" },
+        state = { "Квест: {quest}", "{place}", "День {day}", "Пешка: {pawn_name}" },
+        state_filler = { "Арисен в пути" },
         state_night = { "Бросает вызов ночи" },
         activity_combat = "Бой: {enemy}",
         activity_combat_fallback = "В бою!",
+        combat_rotation = { "{condition}" },
         activity_climb = "Лазанье: {climb_target}",
         activity_climb_fallback = "Лазанье",
         activity_dead = "Гибель",
@@ -77,8 +83,10 @@ local DEFAULT_TEXTS = {
         },
         weather = { clear = "Ясно", partly_cloudy = "Переменная облачность", cloudy = "Облачно", drizzle = "Морось", downpour = "Ливень" },
         state_menu = "В главном меню",
-        large_text = "Пешка {pawn_name}: {pawn_job}, ур. {pawn_level}",
+        regions = { vermund = "Вермунд", battahl = "Батталь", agamen = "Вулканический остров Агамен", norgan = "Норган" },
+        large_text = "{party_pawns}",
         large_text_fallback = GAME_TITLE,
+        pawn_entry = "{pawn_name} ({pawn_job})",
         small_text = "{place} · {time} · {weather}",
         small_text_fallback = "{time} · {weather}",
         buttons = { { label = "Страница в Steam", url = "https://store.steampowered.com/app/2054970/" } },
@@ -97,29 +105,39 @@ local OLD_ICONS = {
 -- current default; anything the user wrote is kept.
 local OLD_DEFAULT_TEXTS = {
     en = {
+        combat_rotation = { { "♥ {hp_percent}%", "{condition}" } },
         details = { "{job} · Lv. {level}" },
         details_fallback = { { "Roaming Vermund", "Exploring Battahl", "Hunting monsters" } },
         state = {
+            { "Quest: {quest}", "{place}", "Day {day}" },
             { "On the Arisen's path", "With loyal pawns", "Seeking the Dragon" },
             { "On the Arisen's path", "Traveling with {pawn_name}", "Seeking the Dragon" },
+            { "Pawn: {pawn_name}", "Quest: {quest}", "On the Arisen's path" },
         },
+        state_format = { "{place} · {activity}" },
         state_night = { { "Braving the night", "Lantern lit, blade drawn" } },
         state_combat = { "In combat!" },
-        large_text = { "{job}, Lv. {level} · HP {hp_percent}%", "{name} · {job}, Lv. {level} · HP {hp_percent}%" },
+        large_text = { "{job}, Lv. {level} · HP {hp_percent}%", "{name} · {job}, Lv. {level} · HP {hp_percent}%",
+                       "Pawn {pawn_name}: {pawn_job}, Lv. {pawn_level}" },
         large_text_fallback = { "{job}, Lv. {level} · HP {hp_percent}%" },
         small_text = { "", "{time} · {weather}" },
         small_text_fallback = { "{time}" },
     },
     ru = {
+        combat_rotation = { { "♥ {hp_percent}%", "{condition}" } },
         details = { "{job} · Ур. {level}" },
         details_fallback = { { "Странствует по Вермунду", "Исследует Баттахл", "Охотится на чудовищ" } },
         state = {
+            { "Квест: {quest}", "{place}", "День {day}" },
             { "Арисен в пути", "С верными пешками", "В поисках дракона" },
             { "Арисен в пути", "Пешка {pawn_name} рядом", "В поисках дракона" },
+            { "Пешка: {pawn_name}", "Квест: {quest}", "Арисен в пути" },
         },
+        state_format = { "{place} · {activity}" },
         state_night = { { "Бросает вызов ночи", "С фонарём и клинком" } },
         state_combat = { "В бою!" },
-        large_text = { "{job}, ур. {level} · HP {hp_percent}%", "{name} · {job}, ур. {level} · HP {hp_percent}%" },
+        large_text = { "{job}, ур. {level} · HP {hp_percent}%", "{name} · {job}, ур. {level} · HP {hp_percent}%",
+                       "Пешка {pawn_name}: {pawn_job}, ур. {pawn_level}" },
         large_text_fallback = { "{job}, ур. {level} · HP {hp_percent}%" },
         small_text = { "", "{time} · {weather}" },
         small_text_fallback = { "{time}" },
@@ -138,20 +156,25 @@ local DEFAULTS = {
     night_start_hour = 19,
     night_end_hour = 5,
     large_image = COVER_ASSET,
+    regional_cover = true,
+    region_images = DEFAULT_REGION_IMAGES,
     small_image = "", -- a fixed small icon; empty = activity / weather icons below
     show_icons = true,
     icons = DEFAULT_ICONS,
-    show_party = true,
+    show_party = true, -- Discord's " (3 of 4)" after the state line
     party_max = 4,
     -- Discord's profile pop-out cuts lines after about 30 characters; longer lines drop the party size,
-    -- then the place (or use details_fallback) until they fit. 0 = never shorten.
+    -- then use the *_fallback text or are cut before " - " until they fit. 0 = never shorten.
     max_line_length = 30,
     place_timeout_min = 10, -- outside towns, forget the place this long after its banner (0 = never)
     texts = DEFAULT_TEXTS,
 }
 
 -- Settings that survive the move from the first (flat, Russian-only) config format
-local KEEP_ON_MIGRATION = { "enabled", "client_id", "rotate_interval_sec", "large_image", "small_image", "show_party", "party_max" }
+local KEEP_ON_MIGRATION = {
+    "enabled", "client_id", "rotate_interval_sec", "large_image", "regional_cover",
+    "region_images", "small_image", "show_party", "party_max",
+}
 
 local function same(a, b)
     if type(a) ~= type(b) then return false end
@@ -186,6 +209,12 @@ local function load_config()
                 end
             end
         end
+        if cfg.config_version < 9 then
+            cfg.show_party = false -- turned off by default in version 9
+            local st = type(cfg.texts.en) == "table" and cfg.texts.en.status
+            if type(st) == "table" and st.soaked == "Soaked" then st.soaked = "Drenched" end
+        end
+        if cfg.config_version < 10 then cfg.show_party = true end
         if cfg.large_image == OLD_STEAM_COVER then cfg.large_image = COVER_ASSET end
         if type(cfg.icons) == "table" then
             for k, v in pairs(OLD_ICONS) do
@@ -213,13 +242,15 @@ local function load_config()
     for k, v in pairs(DEFAULT_ICONS) do
         if cfg.icons[k] == nil then cfg.icons[k] = v; changed = true end
     end
+    if type(cfg.region_images) ~= "table" then cfg.region_images = {}; changed = true end
+    for k, v in pairs(DEFAULT_REGION_IMAGES) do
+        if cfg.region_images[k] == nil then cfg.region_images[k] = v; changed = true end
+    end
     if changed then json.dump_file(CONFIG_FILE, cfg) end
     return cfg
 end
 
 local config = load_config()
-
--- ---------------------------------------------------------------- reading the game
 
 local function try(fn, ...)
     local ok, v = pcall(fn, ...)
@@ -232,6 +263,49 @@ local function call(obj, name, ...)
     local args = { ... }
     local ok, v = pcall(function() return obj:call(name, table.unpack(args)) end)
     if ok then return v end
+    return nil
+end
+
+-- Main-world borders from the game's world map (universal X/Z coordinates).
+local REGION_POLYGONS = {
+    { "vermund", { 1500,-1800, 98,-1800, -100,-2880, 1500,-2880 } },
+    { "vermund", { 593,-700, 455,-700, 314,-895, 238,-1194, 372,-1800, 1500,-1800, 1500,-2880, 2000,-3000, 2000,-2250, 2000,-1488, 2000,-900, 1000,-1000 } },
+    { "vermund", { 314,-895, 238,-1194, 372,-1800, 98,-1800, -138,-1703, -724.1,-1340.6, -965,-811, -480,-350 } },
+    { "vermund", { -724.1,-1340.6, -138,-1703, 98,-1800, -100,-2880, -800,-2880, -800,-1800, -800,-1500 } },
+    { "vermund", { -800,-1800, -800,-1500, -724.1,-1340.6, -1299.9,-1264.5, -1334.4,-1424.6, -1185.6,-1680.6 } },
+    { "vermund", { -1876,-811, -2800,-886, -2800,-1800, -1365,-1800, -800,-1800, -1185.6,-1680.6, -1334.4,-1424.6, -1299.9,-1264.5, -724.1,-1340.6, -965,-811 } },
+    { "battahl", { -965,-811, -1876,-811, -2800,-886, -2800,1250, -1500,1250, -880,700 } },
+    { "agamen", { -880,700, -1500,1250, -1500,1800, 400,1800, 455,750 } },
+}
+
+local function inside_region(x, z, pts)
+    local inside, count = false, #pts // 2
+    for i = 1, count do
+        local j = i == 1 and count or i - 1
+        local xi, zi = pts[2 * i - 1], pts[2 * i]
+        local xj, zj = pts[2 * j - 1], pts[2 * j]
+        if (zi > z) ~= (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi then
+            inside = not inside
+        end
+    end
+    return inside
+end
+
+local function region_for_player(player)
+    local tr = call(player, "get_Transform")
+    local pos = call(tr, "get_UniversalPosition")
+    if not pos then
+        local backing = try(function() return player:get_field("<Transform>k__BackingField") end)
+        tr = backing or tr
+        pos = call(tr, "get_UniversalPosition")
+    end
+    if not pos or type(pos.x) ~= "number" or type(pos.z) ~= "number" then return nil end
+    local x, z = pos.x, pos.z
+    for _, region in ipairs(REGION_POLYGONS) do
+        if inside_region(x, z, region[2]) then return region[1] end
+    end
+    -- Use the main-map bounds as a fallback for Norgan.
+    if x < -2900 or x > 2100 or z < -3100 or z > 1900 then return "norgan" end
     return nil
 end
 
@@ -305,6 +379,10 @@ local function chara_name(char)
     if result ~= nil and type(result) ~= "string" then
         result = try(function() return result:call("ToString") end)
     end
+    if type(result) == "string" then
+        -- show_favor.lua hooks getName and appends " - Normal (477.0)" / " - <rank> (value)"; leave that out
+        result = result:gsub(" %- [%w_]+ %([%d%.%-]+%)$", "")
+    end
     if type(result) == "string" and result ~= "" then
         if key then names[key] = result end
         return result
@@ -312,8 +390,7 @@ local function chara_name(char)
     return nil
 end
 
--- Name of the quest set as destination in the quest log (PawnCompanion reads the same field,
--- QuestTracker reads QuestName the same way). nil when no quest is selected.
+-- Quest selected as the destination in the quest log.
 local questNames = {}
 local function tracked_quest()
     local qlm = sdk.get_managed_singleton("app.QuestLogManager")
@@ -371,8 +448,7 @@ local function max_hp(chara)
     return type(hp) == "number" and hp or 0
 end
 
--- Enemies the HUD shows an HP bar for (the ones the party hits). The game registers/unregisters them in
--- app.GuiManager; these hooks only take note of the argument and change nothing.
+-- Track enemies with an active HUD health bar.
 local attackTargets = {} -- address -> app.Character
 pcall(function()
     local td = sdk.find_type_definition("app.GuiManager")
@@ -391,9 +467,7 @@ pcall(function()
     end, nil)
 end)
 
--- The main enemy of the current fight, from the most to the least telling source:
--- the boss HP gauge, the strongest enemy with an HP bar, the Arisen's lock-on target,
--- the strongest enemy that noticed the party (BattleManager keeps those as EnemyControllers).
+-- Prefer boss gauge, HUD health bar, lock-on, then BattleManager.
 local function current_enemy(bm, cm)
     local gm = sdk.get_managed_singleton("app.GuiManager")
     local boss = as_character(call(gm, "getBossGaugeTarget"))
@@ -440,11 +514,7 @@ local function current_enemy(bm, cm)
     return nil
 end
 
--- The place the game last announced with its place-name banner ("Vernworth", "Guerco Mountain Road", an inn...).
--- GuiManager.requestPlaceName gets the banner's message ID; via.gui.message turns it into text (as QuestTracker does).
--- The game shows a banner when you enter a place but not when you leave it, so the place is dropped when the
--- Arisen's town area (Character.AITownArea: one value in the field, another inside a town) changes, and after
--- place_timeout_min outside towns.
+-- Place banners fire on entry, so invalidate the name on area changes or after the field timeout.
 local FIELD_TOWN_AREA = 1   -- AITownArea while out in the open world
 local AREA_SETTLE_SEC = 4   -- the banner can come a moment before the area switches; wait before noting the area
 local place = { name = nil, town = nil, at = 0 }
@@ -472,7 +542,6 @@ pcall(function()
     end, nil)
 end)
 
--- keeps place.name valid for where the Arisen is now; returns it or nil
 local function current_place(townArea)
     if not place.name then return nil end
     local now = os.clock()
@@ -539,6 +608,8 @@ local function read_state()
         return s
     end
 
+    s.region = region_for_player(player)
+
     s.name = chara_name(player)
     s.level = int(call(call(player, "get_Context"), "get_Level"))
     s.job = job_name(read_job(player))
@@ -551,13 +622,31 @@ local function read_state()
     end
 
     local pm = sdk.get_managed_singleton("app.PawnManager")
-    s.pawns = int(call(call(pm, "getAllPartyPawn"), "get_Count"))
+    local partyList = call(pm, "getAllPartyPawn") -- List<app.Pawn>, main pawn included
+    s.pawns = int(call(partyList, "get_Count"))
     if s.pawns then s.party = 1 + s.pawns end
     local mainPawn = call(call(pm, "get_MainPawn"), "get_CachedCharacter")
     if mainPawn then
         s.pawn_name = chara_name(mainPawn)
         s.pawn_level = int(call(call(mainPawn, "get_Context"), "get_Level"))
         s.pawn_job = job_name(read_job(mainPawn))
+    end
+
+    -- Put the main pawn first in the tooltip.
+    s.pawn_list = {}
+    local mainAddr = mainPawn and try(function() return mainPawn:get_address() end)
+    if mainPawn and s.pawn_name then
+        s.pawn_list[1] = { pawn_name = s.pawn_name, pawn_job = s.pawn_job }
+    end
+    for i = 0, (s.pawns or 0) - 1 do
+        local chara = call(call(partyList, "get_Item", i), "get_CachedCharacter")
+        local addr = chara and try(function() return chara:get_address() end)
+        if chara and addr ~= mainAddr then
+            local name = chara_name(chara)
+            if name then
+                s.pawn_list[#s.pawn_list + 1] = { pawn_name = name, pawn_job = job_name(read_job(chara)) }
+            end
+        end
     end
 
     local bm = sdk.get_managed_singleton("app.BattleManager")
@@ -584,17 +673,17 @@ local function read_state()
     end
     s.status_key = top_status(player)
 
-    -- what the Arisen is doing, most telling first
+    s.down = call(player, "get_IsDown") == true
+
+    -- what the Arisen is doing, most telling first (in combat, down and status go into the combat rotation)
     if call(player, "get_IsDead") == true then s.kind = "dead"
-    elseif call(player, "get_IsDown") == true then s.kind = "down"
     elseif s.climbing then s.kind = "climb"
     elseif s.in_combat then s.kind = "combat"
+    elseif s.down then s.kind = "down"
     elseif s.status_key and s.status_key ~= "soaked" then s.kind = "status" -- rain soaks you too often to report
     else s.kind = ACTION_KINDS[int(field(human, "<ActionType>k__BackingField")) or -1] end
     return s
 end
-
--- ---------------------------------------------------------------- building the activity
 
 local language = "en" -- current texts language (shown in the REFramework menu)
 
@@ -625,7 +714,6 @@ local function fill(template, s)
     return out
 end
 
--- adds the lines of a string or list that can be filled in right now
 local function collect(out, values, s)
     if type(values) == "string" then values = { values } end
     if type(values) ~= "table" then return out end
@@ -636,7 +724,6 @@ local function collect(out, values, s)
     return out
 end
 
--- a string, or a list of strings rotated over time; lines with unknown fields are left out of the rotation
 local function pick(values, index, s)
     local lines = collect({}, values, s)
     if #lines == 0 then return nil end
@@ -658,10 +745,17 @@ end
 local current, lastState = {}, {} -- shown in the REFramework menu
 local PARTY_SUFFIX_LENGTH = 9 -- Discord appends " (4 of 4)" to the state line
 
--- {activity} text for what the Arisen is doing; the "state" rotation when nothing special is going on
-local function activity_text(s, index)
+local function activity_text(s, index, combatIndex)
     local k = s.kind
-    if k == "combat" then return pick(text("activity_combat"), index, s) or pick(text("activity_combat_fallback"), index, s) end
+    if k == "combat" then
+        -- "Fighting: X", then combat_rotation; {condition} = knocked down, else the worst status (drenched too)
+        s.condition = s.down and pick(text("activity_down"), 0, s) or s.status
+        local lines = collect({}, text("activity_combat"), s)
+        if #lines == 0 then collect(lines, text("activity_combat_fallback"), s) end
+        collect(lines, text("combat_rotation"), s)
+        if #lines > 0 then return lines[(combatIndex % #lines) + 1] end
+        return nil
+    end
     if k == "climb" then return pick(text("activity_climb"), index, s) or pick(text("activity_climb_fallback"), index, s) end
     if k == "status" then return s.status end
     if k then
@@ -669,12 +763,27 @@ local function activity_text(s, index)
         if line then return line end
     end
     local lines = collect({}, text("state"), s)
-    if is_night(s) then collect(lines, text("state_night"), s) end
+    if #lines == 0 then
+        collect(lines, text("state_filler"), s)
+        if is_night(s) then collect(lines, text("state_night"), s) end
+    end
     if #lines > 0 then return lines[(index % #lines) + 1] end
     return nil
 end
 
--- small icon: climbing or fallen, otherwise the time of day
+-- {party_pawns}: "Name (Vocation) · Name (Vocation) · ..."
+local function party_pawns(s)
+    local parts = {}
+    for _, p in ipairs(s.pawn_list or {}) do
+        local entry = fill(text("pawn_entry"), p) or p.pawn_name
+        if entry then parts[#parts + 1] = entry end
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, " · ")
+end
+
+local combatStart = nil -- os.clock() when the current fight began, so its rotation starts at "Fighting: X"
+
 local function icon_key(s)
     if s.kind == "climb" or s.kind == "dead" then return s.kind end
     if not s.hour then return nil end
@@ -682,11 +791,16 @@ local function icon_key(s)
 end
 
 local function build_activity(s)
-    local index = math.floor(os.clock() / math.max(15, config.rotate_interval_sec or 20))
+    local now = os.clock()
+    local interval = math.max(15, config.rotate_interval_sec or 20)
+    local index = math.floor(now / interval)
+    if s.in_combat then combatStart = combatStart or now else combatStart = nil end
+    local combatIndex = combatStart and math.floor((now - combatStart) / interval) or 0
     local a = { assets = {} }
 
     s.weather = WEATHER_KEYS[s.weather_id or -1] and text_in("weather", WEATHER_KEYS[s.weather_id])
     s.status = s.status_key and text_in("status", s.status_key)
+    s.party_pawns = party_pawns(s)
 
     if not s.in_game then
         a.details = pick(text("state_menu"), index, s)
@@ -699,7 +813,7 @@ local function build_activity(s)
         local shorter = pick(text("details_fallback"), index, s)
         a.details = (details and (fits(details) or not shorter)) and details or shorter
 
-        s.activity = activity_text(s, index)
+        s.activity = activity_text(s, index, combatIndex)
         local full = pick(text("state_format"), index, s)
         local short = pick(text("state_format_fallback"), index, s)
         local partyLen = (config.show_party and s.party) and PARTY_SUFFIX_LENGTH or nil
@@ -714,15 +828,31 @@ local function build_activity(s)
             end
         end
         if not a.state then a.state = short or full end
+        if a.state and not fits(a.state, withParty and partyLen or 0) then
+            -- "Seafloor Shrine - Sacred Grounds" -> "Seafloor Shrine"
+            local head = a.state:match("^(.-) %- ")
+            if head and head ~= "" then a.state = head end
+        end
         if withParty then
             local max = math.floor(config.party_max or 4)
             a.party = { size = { math.min(s.party, max), max } }
         end
     end
 
-    a.assets.large_image = nonempty(config.large_image)
-    a.assets.large_text = (s.in_game and pick(text("large_text"), index, s))
-        or pick(text("large_text_fallback"), index, s) or GAME_TITLE
+    local region = s.in_game and s.region
+    local regionImage = region and config.regional_cover and nonempty(config.region_images[region])
+    a.assets.large_image = regionImage or nonempty(config.large_image)
+    local tooltip = (s.in_game and pick(text("large_text"), index, s))
+        or pick(text("large_text_fallback"), index, s)
+    local regionName = region and nonempty(text_in("regions", region))
+    if regionName then
+        tooltip = tooltip and tooltip ~= GAME_TITLE and (regionName .. " · " .. tooltip) or regionName
+    end
+    tooltip = tooltip or GAME_TITLE
+    if (utf8.len(tooltip) or 0) > 128 then
+        tooltip = tooltip:sub(1, utf8.offset(tooltip, 128) - 1) .. "…"
+    end
+    a.assets.large_text = tooltip
     a.assets.small_image = nonempty(config.small_image)
     if not a.assets.small_image and s.in_game and config.show_icons ~= false then
         local key = icon_key(s)
@@ -741,8 +871,6 @@ local function build_activity(s)
     end
     return a
 end
-
--- ---------------------------------------------------------------- main loop
 
 local nextWrite = 0
 re.on_frame(function()
@@ -773,17 +901,31 @@ re.on_frame(function()
     })
 end)
 
-local FIELDS = { "name", "job", "level", "place", "activity", "pawn_name", "pawn_job", "pawn_level", "quest",
-                 "enemy", "enemies", "climb_target", "status", "weather", "time", "hour", "minute", "day",
+local FIELDS = { "name", "job", "level", "place", "activity", "pawn_name", "pawn_job", "pawn_level", "party_pawns",
+                 "quest", "enemy", "enemies", "condition", "climb_target", "status", "weather", "time", "hour", "minute", "day",
                  "pawns", "party", "hp", "max_hp", "hp_percent" }
 
 re.on_draw_ui(function()
     if not imgui.tree_node("Discord Presence") then return end
     local changed, v = imgui.checkbox("Enabled", config.enabled)
-    if changed then
-        config.enabled = v
-        json.dump_file(CONFIG_FILE, config)
+    if changed then config.enabled = v end
+    local modeChanged, coverMode = imgui.combo("Cover art", config.regional_cover and 1 or 2, COVER_MODES)
+    if modeChanged then config.regional_cover = coverMode == 1 end
+
+    local coverNames, selectedCover = {}, nil
+    for i, cover in ipairs(DEFAULT_COVERS) do
+        coverNames[i] = cover.label
+        if config.large_image == cover.asset then selectedCover = i end
     end
+    if not selectedCover then
+        selectedCover = #coverNames + 1
+        coverNames[selectedCover] = "Custom"
+    end
+    local coverChanged, coverIndex = imgui.combo("Default cover", selectedCover, coverNames)
+    local coverChoice = coverChanged and DEFAULT_COVERS[coverIndex]
+    if coverChoice then config.large_image = coverChoice.asset end
+
+    if changed or modeChanged or coverChoice then json.dump_file(CONFIG_FILE, config) end
     imgui.text("Language: " .. language .. (config.language == "auto" and " (auto)" or ""))
     imgui.text("Details: " .. tostring(current.details or "-"))
     imgui.text("State:   " .. tostring(current.state or "-"))

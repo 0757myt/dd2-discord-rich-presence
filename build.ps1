@@ -1,11 +1,9 @@
-# Packs the mod. With -Zig also rebuilds plugin\bin\DiscordPresence.dll first;
-# without it the already built DLL is reused (only needed after changes to plugin\DiscordPresence.cpp).
+# Packs the mod and reuses the existing DLL unless -Zig is supplied.
 #
 #   ./build.ps1                                   -> dist\Discord Rich Presence.zip (Fluffy Mod Manager archive)
 #   ./build.ps1 -Install -FluffyMods <folder>     -> also copies it into Fluffy's Games\DragonsDogma2\Mods folder
 #   ./build.ps1 -Release                          -> also release\ with the versioned mod archive and a source archive
 #   ./build.ps1 -Zig <path to zig.exe>            -> rebuild the DLL with Zig 0.13 first
-# Keep the version in plugin\DiscordPresence.rc in step with modinfo.ini.
 param(
     [string] $Zig,
     [switch] $Install,
@@ -54,6 +52,8 @@ if ($Release) {
     Copy-Item DiscordPresence.lua, modinfo.ini, build.ps1, README.md, CHANGELOG.md, LICENSE $src
     New-Item -ItemType Directory -Force "$src\assets\icons" | Out-Null
     Copy-Item assets\icons\*.png "$src\assets\icons\" -Exclude _preview.png
+    New-Item -ItemType Directory -Force "$src\assets\regions-v2" | Out-Null
+    Copy-Item assets\regions-v2\*.png "$src\assets\regions-v2\"
     Compress-Archive -Path "$src\*" -DestinationPath (Join-Path $out "Discord Rich Presence $version - Source.zip")
     Write-Host "Release files in $out"
 }

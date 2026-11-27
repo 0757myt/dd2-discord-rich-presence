@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.3.1
+
+- Added DD2 Key Art as a separate cover preset. Default keeps the original `dd2_cover` asset.
+
+## 2.3.0
+
+- Choose Dark arisen, Default or Burn the sky in the REFramework menu. The selected cover is used in Static mode and where no regional emblem applies.
+
+## 2.2.0
+
+- Regional cover art is enabled by default for Vermund, Battahl, Agamen Volcanic Island and Norgan. Select Static under Cover art in the REFramework menu to use the configured cover everywhere.
+- The cover tooltip shows the current region before the party roster.
+- Region image keys can be changed in `config.json` under `region_images`.
+- Added four region emblems under `assets/regions-v2` for users with their own Discord application.
+
+## 2.1.0
+
+- The out-of-combat rotation now includes the main pawn again.
+- Combat alternates between the enemy and the current condition; health percentage is omitted.
+- Party size (`(4 of 4)`) is enabled by default, including for existing version 9 configs.
+
 ## 2.0.0
 
 - The second line shows where you are and what you're doing: `{place} · {activity}`.

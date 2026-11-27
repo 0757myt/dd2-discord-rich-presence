@@ -1,14 +1,4 @@
-// DiscordPresence.dll - REFramework plugin for Dragon's Dogma 2.
-//
-// Talks to the Discord client over its local IPC pipe (\\.\pipe\discord-ipc-N).
-// What to show is decided by reframework/autorun/DiscordPresence.lua, which writes
-// reframework/data/DiscordPresence/presence.json:
-//     { "activity": { ...Discord activity... }, "client_id": "...", "updated": <unix time> }
-// This plugin only forwards that activity (adding the "elapsed" timer from the game's start time).
-// Discord removes the status by itself when the game process exits and the pipe closes.
-//
-// Plain C with only Windows and C runtime calls: no C++ runtime, a single export, and the worker
-// thread starts when REFramework initializes the plugin, not while the DLL is being loaded.
+// Forwards presence.json to Discord over local IPC and adds the game start time.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -44,7 +34,6 @@ static void log_line(const char* fmt, ...) {
     fflush(g_log);
 }
 
-// ---------------------------------------------------------------- growable string
 
 typedef struct { char* p; size_t n, cap; } Buf;
 
@@ -80,9 +69,7 @@ static void buf_fmt(Buf* b, const char* fmt, ...) {
 static void buf_set(Buf* b, const char* s, size_t len) { b->n = 0; buf_add(b, s, len); if (!len && b->p) b->p[0] = '\0'; }
 static bool buf_eq(const Buf* b, const char* s, size_t len) { return b->n == len && (len == 0 || memcmp(b->p, s, len) == 0); }
 
-// ---------------------------------------------------------------- tiny JSON helpers
-// Enough for the flat file written by the Lua script: finds a top-level key and returns
-// its raw value text (a quoted string, object, array or bare number).
+// Find top-level keys without decoding the activity payload.
 
 static size_t skip_ws(const char* s, size_t n, size_t i) {
     while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
@@ -149,7 +136,6 @@ static bool read_file(const wchar_t* path, Buf* out) {
     return out->n > 0;
 }
 
-// ---------------------------------------------------------------- Discord IPC
 
 enum { OP_HANDSHAKE = 0, OP_FRAME = 1, OP_CLOSE = 2 };
 
@@ -258,7 +244,6 @@ static bool ipc_set_activity(Ipc* c, const Buf* activity) {
     return ipc_connected(c);
 }
 
-// ---------------------------------------------------------------- worker
 
 static long long process_start_unix(void) {
     FILETIME created, exited, kernel, user;
