@@ -4,7 +4,7 @@ local CONFIG_FILE = "DiscordPresence/config.json"
 local OUT_FILE = "DiscordPresence/presence.json"
 local STATE_FILE = "DiscordPresence/state.json" -- last place name, so it survives a restart
 local INTERVAL = 2.0 -- seconds between writes
-local CONFIG_VERSION = 11
+local CONFIG_VERSION = 12
 local GAME_TITLE = "Dragon's Dogma 2"
 local COVER_ASSET = "dd2_cover"
 local OLD_STEAM_COVER = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/2054970/header.jpg"
@@ -28,12 +28,12 @@ local DEFAULT_TEXTS = {
         details_fallback = "{job} · Lv. {level}",
         state_format = "{activity}",
         state_format_fallback = "{activity}",
-        state = { "Quest: {quest}", "{place}", "Day {day}", "Pawn: {pawn_name}" },
+        state = { "Quest: {quest}", "{place}", "Day {day}" },
         state_filler = { "On the Arisen's path" },
         state_night = { "Braving the night" },
         activity_combat = "Fighting: {enemy}",
         activity_combat_fallback = "In combat!",
-        combat_rotation = { "{condition}" },
+        combat_rotation = { "♥ {hp_percent}%", "{condition}" },
         activity_climb = "Climbing: {climb_target}",
         activity_climb_fallback = "Climbing",
         activity_dead = "Fallen",
@@ -62,12 +62,12 @@ local DEFAULT_TEXTS = {
         details_fallback = "{job} · Ур. {level}",
         state_format = "{activity}",
         state_format_fallback = "{activity}",
-        state = { "Квест: {quest}", "{place}", "День {day}", "Пешка: {pawn_name}" },
+        state = { "Квест: {quest}", "{place}", "День {day}" },
         state_filler = { "Арисен в пути" },
         state_night = { "Бросает вызов ночи" },
         activity_combat = "Бой: {enemy}",
         activity_combat_fallback = "В бою!",
-        combat_rotation = { "{condition}" },
+        combat_rotation = { "♥ {hp_percent}%", "{condition}" },
         activity_climb = "Лазанье: {climb_target}",
         activity_climb_fallback = "Лазанье",
         activity_dead = "Гибель",
@@ -105,11 +105,11 @@ local OLD_ICONS = {
 -- current default; anything the user wrote is kept.
 local OLD_DEFAULT_TEXTS = {
     en = {
-        combat_rotation = { { "♥ {hp_percent}%", "{condition}" } },
+        combat_rotation = { { "{condition}" } },
         details = { "{job} · Lv. {level}" },
         details_fallback = { { "Roaming Vermund", "Exploring Battahl", "Hunting monsters" } },
         state = {
-            { "Quest: {quest}", "{place}", "Day {day}" },
+            { "Quest: {quest}", "{place}", "Day {day}", "Pawn: {pawn_name}" },
             { "On the Arisen's path", "With loyal pawns", "Seeking the Dragon" },
             { "On the Arisen's path", "Traveling with {pawn_name}", "Seeking the Dragon" },
             { "Pawn: {pawn_name}", "Quest: {quest}", "On the Arisen's path" },
@@ -124,11 +124,11 @@ local OLD_DEFAULT_TEXTS = {
         small_text_fallback = { "{time}" },
     },
     ru = {
-        combat_rotation = { { "♥ {hp_percent}%", "{condition}" } },
+        combat_rotation = { { "{condition}" } },
         details = { "{job} · Ур. {level}" },
         details_fallback = { { "Странствует по Вермунду", "Исследует Баттахл", "Охотится на чудовищ" } },
         state = {
-            { "Квест: {quest}", "{place}", "День {day}" },
+            { "Квест: {quest}", "{place}", "День {day}", "Пешка: {pawn_name}" },
             { "Арисен в пути", "С верными пешками", "В поисках дракона" },
             { "Арисен в пути", "Пешка {pawn_name} рядом", "В поисках дракона" },
             { "Пешка: {pawn_name}", "Квест: {quest}", "Арисен в пути" },
@@ -161,7 +161,7 @@ local DEFAULTS = {
     small_image = "", -- a fixed small icon; empty = activity / weather icons below
     show_icons = true,
     icons = DEFAULT_ICONS,
-    show_party = true, -- Discord's " (3 of 4)" after the state line
+    show_party = false, -- Discord's " (3 of 4)" after the state line
     party_max = 4,
     -- Discord's profile pop-out cuts lines after about 30 characters; longer lines drop the party size,
     -- then use the *_fallback text or are cut before " - " until they fit. 0 = never shorten.
@@ -215,6 +215,7 @@ local function load_config()
             if type(st) == "table" and st.soaked == "Soaked" then st.soaked = "Drenched" end
         end
         if cfg.config_version < 10 then cfg.show_party = true end
+        if cfg.config_version < 12 then cfg.show_party = false end -- off by default again in version 12
         if cfg.large_image == OLD_STEAM_COVER then cfg.large_image = COVER_ASSET end
         if type(cfg.icons) == "table" then
             for k, v in pairs(OLD_ICONS) do

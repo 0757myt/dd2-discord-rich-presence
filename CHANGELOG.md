@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The out-of-combat rotation no longer includes the main pawn (`Pawn: {pawn_name}`); the cover tooltip already lists every pawn.
+- Combat rotates `Fighting: {enemy}`, `♥ {hp_percent}%` and `{condition}` again, as described in the README.
+- Party size (`(4 of 4)`) is off by default (`show_party`).
+- The config upgrades automatically (version 12); lines you edited are kept, `show_party` is turned off once.
+
 ## 2.3.1
 
 - Added DD2 Key Art as a separate cover preset. Default keeps the original `dd2_cover` asset.
